@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Track-Master HR Pro</title>
+    <style>
+        :root { --accent: #00ff41; --bg: #0a0a0a; --panel: #1a1a1a; }
+        body { background: var(--bg); color: #fff; font-family: sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+        header { background: var(--panel); padding: 15px; display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #333; }
+        #status-light { width: 12px; height: 12px; border-radius: 50%; background: #ff4136; display: inline-block; margin-right: 8px; }
+        .active #status-light { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+        main { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; position: relative; }
+        #speed { font-size: 10rem; font-weight: 900; font-style: italic; line-height: 1; }
+        .grid-info { display: grid; grid-template-columns: 1fr 1fr; background: var(--panel); border-top: 1px solid #333; }
+        .info-box { padding: 20px; border-right: 1px solid #333; text-align: center; }
+        .info-label { font-size: 0.8rem; color: #666; text-transform: uppercase; }
+        .info-val { font-size: 1.8rem; font-weight: bold; }
+        #connectBtn { position: absolute; padding: 20px 40px; font-size: 1.5rem; background: transparent; color: var(--accent); border: 2px solid var(--accent); border-radius: 5px; z-index: 100; }
+        #log-monitor { font-size: 10px; color: #444; height: 50px; background: #000; padding: 5px; overflow: hidden; white-space: pre; }
+    </style>
+</head>
+<body id="body">
+    <header>
+        <div><span id="status-light"></span> <span id="status-text">OFFLINE</span></div>
+        <div style="font-size: 0.8rem;">TRACK-MASTER <span style="color:var(--accent)">HR</span></div>
+    </header>
+    <main>
+        <button id="connectBtn">SYSTEM START</button>
+        <div style="color: #888; letter-spacing: 2px;">SPEED</div>
+        <div id="speed">0.0</div>
+        <div style="font-size: 2rem; color: #888;">km/h</div>
+    </main>
+    <div class="grid-info">
+        <div class="info-box">
+            <div class="info-label">Buffer (10Hz)</div>
+            <div id="buf-count" class="info-val">0 / 10</div>
+        </div>
+        <div class="info-box">
+            <div class="info-label">Total Sent</div>
+            <div id="total-count" class="info-val">0</div>
+        </div>
+    </div>
+    <div id="log-monitor">Ready...</div>
+
+<script>
+    const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+    const CHAR_UUID    = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+    const GAS_URL      = "https://script.google.com/macros/s/AKfycbyNIzYchHg_J0obGf2vFYR3f-81mp6s31vteG7-KYt0WbEORWmrnZZLaKxVp-lvzZeL/exec"; // ここを書き換え
+
+    let logBuffer = [];
+    let lastRawData = "";
+    let totalSent = 0;
+
+    document.getElementById('connectBtn').addEventListener('click', async () => {
+        try {
+            const device = await navigator.bluetooth.requestDevice({
+                filters: [{ name: "M5_PRO" }],
+                optionalServices: [SERVICE_UUID]
+            });
+            const server = await device.gatt.connect();
+            const service = await server.getPrimaryService(SERVICE_UUID);
+            const characteristic = await service.getCharacteristic(CHAR_UUID);
+
+            document.getElementById('body').classList.add('active');
+            document.getElementById('status-text').innerText = "STREAMING";
+            document.getElementById('connectBtn').style.display = "none";
+
+            await characteristic.startNotifications();
+            characteristic.addEventListener('characteristicvaluechanged', (event) => {
+                let value = new TextDecoder().decode(event.target.value);
+                
+                // M5から届いたデータをバラす（1行でも複数行でも対応）
+                const lines = value.trim().split('\n');
+                lines.forEach(line => {
+                    if (!line || line === lastRawData) return;
+                    lastRawData = line;
+                    logBuffer.push(line);
+                    
+                    const parts = line.split(',');
+                    if (parts.length >= 3) {
+                        document.getElementById('speed').innerText = parseFloat(parts[2]).toFixed(1);
+                    }
+                });
+
+                document.getElementById('buf-count').innerText = logBuffer.length + " / 10";
+
+                // 10個溜まったら一括送信
+                if (logBuffer.length >= 10) {
+                    const dataToSend = logBuffer.join('\n');
+                    sendToGAS(dataToSend);
+                    totalSent += logBuffer.length;
+                    document.getElementById('total-count').innerText = totalSent;
+                    document.getElementById('log-monitor').innerText = "SENT: " + dataToSend.split('\n')[0] + "...\n" + document.getElementById('log-monitor').innerText.substring(0, 50);
+                    logBuffer = [];
+                }
+            });
+        } catch (e) { alert("Error: " + e); }
+    });
+
+    async function sendToGAS(data) {
+        if (GAS_URL.includes("https://script.google.com/macros/s/AKfycbyNIzYchHg_J0obGf2vFYR3f-81mp6s31vteG7-KYt0WbEORWmrnZZLaKxVp-lvzZeL/exec")) return;
+        const params = new URLSearchParams();
+        params.append('telemetry', data);
+        fetch(GAS_URL, { method: "POST", mode: "no-cors", body: params });
+    }
+</script>
+</body>
+</html>
